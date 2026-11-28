@@ -160,7 +160,7 @@ def write_gold_table(
 
     (
         df.write
-        .mode("overwrite")
+        .mode("errorifexists")
         .parquet(path)
     )
 

@@ -13,24 +13,16 @@ from transformation.gold.common import (
     dimension_exists,
     read_dimension,
     read_silver,
-    validate_unique_key,
-    write_gold_table,
 )
-
 
 GOLD_TABLE_PATH = gold_dimension_path("dim_customer")
 
-
-# ============================================================
-# Prepare incoming customer data
-# ============================================================
 
 def prepare_customers(
     df: DataFrame,
     valid_from_timestamp: datetime,
 ) -> DataFrame:
 
-    # Hash of attributes tracked for SCD2
     df = add_hash_key(
         df,
         "hashdiff",
@@ -40,7 +32,6 @@ def prepare_customers(
         "customer_state",
     )
 
-    # Deterministic key for this customer version
     df = add_hash_key(
         df,
         "customer_key",
@@ -49,8 +40,7 @@ def prepare_customers(
     )
 
     return (
-        df
-        .select(
+        df.select(
             "customer_key",
             "customer_id",
             "customer_unique_id",
@@ -59,24 +49,11 @@ def prepare_customers(
             "customer_state",
             "hashdiff",
         )
-        .withColumn(
-            "valid_from",
-            lit(valid_from_timestamp),
-        )
-        .withColumn(
-            "valid_to",
-            lit(None).cast("timestamp"),
-        )
-        .withColumn(
-            "is_current",
-            lit(True),
-        )
+        .withColumn("valid_from", lit(valid_from_timestamp))
+        .withColumn("valid_to", lit(None).cast("timestamp"))
+        .withColumn("is_current", lit(True))
     )
 
-
-# ============================================================
-# SCD2 processing
-# ============================================================
 
 def process_scd2(
     current_dim: DataFrame,
@@ -86,10 +63,6 @@ def process_scd2(
 
     current = current_dim.alias("current")
     incoming_df = incoming.alias("incoming")
-
-    # --------------------------------------------------------
-    # Find current records whose attributes changed
-    # --------------------------------------------------------
 
     changed = (
         current
@@ -101,42 +74,18 @@ def process_scd2(
         )
         .where(
             col("current.is_current")
-            & (
-                col("current.hashdiff")
-                != col("incoming.hashdiff")
-            )
+            & (col("current.hashdiff") != col("incoming.hashdiff"))
         )
         .select("current.*")
     )
 
-    # --------------------------------------------------------
-    # Expire changed records
-    # --------------------------------------------------------
-
     expired = (
         changed
-        .withColumn(
-            "valid_to",
-            lit(batch_timestamp),
-        )
-        .withColumn(
-            "is_current",
-            lit(False),
-        )
+        .withColumn("valid_to", lit(batch_timestamp))
+        .withColumn("is_current", lit(False))
     )
 
-    # --------------------------------------------------------
-    # Current records only
-    # --------------------------------------------------------
-
-    current_records = (
-        current_dim
-        .where(col("is_current"))
-    )
-
-    # --------------------------------------------------------
-    # Find completely new customers
-    # --------------------------------------------------------
+    current_records = current_dim.where(col("is_current"))
 
     new_customers = (
         incoming_df
@@ -148,10 +97,6 @@ def process_scd2(
         )
     )
 
-    # --------------------------------------------------------
-    # Find new versions of changed customers
-    # --------------------------------------------------------
-
     changed_new_versions = (
         incoming_df
         .join(
@@ -161,67 +106,32 @@ def process_scd2(
             "inner",
         )
         .where(
-            col("incoming.hashdiff")
-            != col("current.hashdiff")
+            col("incoming.hashdiff") != col("current.hashdiff")
         )
         .select("incoming.*")
     )
 
-    # --------------------------------------------------------
-    # Prepare new/current versions
-    #
-    # For subsequent versions, valid_from is the batch
-    # timestamp when the change was detected.
-    # --------------------------------------------------------
-
     new_versions = (
         new_customers
         .unionByName(changed_new_versions)
-        .withColumn(
-            "valid_from",
-            lit(batch_timestamp),
-        )
-        .withColumn(
-            "valid_to",
-            lit(None).cast("timestamp"),
-        )
-        .withColumn(
-            "is_current",
-            lit(True),
-        )
+        .withColumn("valid_from", lit(batch_timestamp))
+        .withColumn("valid_to", lit(None).cast("timestamp"))
+        .withColumn("is_current", lit(True))
     )
 
-    # --------------------------------------------------------
-    # Keep:
-    #   - unchanged current records
-    #   - all historical records
-    #
-    # Remove only the current versions that changed.
-    # --------------------------------------------------------
-
-    changed_customer_ids = (
-        changed
-        .select("customer_id")
-        .distinct()
-    )
+    changed_customer_ids = changed.select("customer_id").distinct()
 
     unchanged_and_historical = (
         current_dim.alias("dim")
         .join(
             changed_customer_ids.alias("changed"),
             (
-                (col("dim.customer_id")
-                 == col("changed.customer_id"))
-                &
-                col("dim.is_current")
+                (col("dim.customer_id") == col("changed.customer_id"))
+                & col("dim.is_current")
             ),
             "left_anti",
         )
     )
-
-    # --------------------------------------------------------
-    # Final dimension
-    # --------------------------------------------------------
 
     return (
         unchanged_and_historical
@@ -230,194 +140,77 @@ def process_scd2(
     )
 
 
-# ============================================================
-# Build dimension
-# ============================================================
-
 def build_dim_customer(
     spark: SparkSession,
     batch_id: str,
-) -> None:
+) -> DataFrame:
 
     batch_timestamp = batch_id_to_timestamp(batch_id)
 
-    # --------------------------------------------------------
-    # Read Silver customers
-    # --------------------------------------------------------
+    customers_df = read_silver(spark, batch_id, "customers")
+    orders_df = read_silver(spark, batch_id, "orders")
 
-    silver_df = read_silver(
-        spark,
-        batch_id,
-        "customers",
-    )
-
-    print(
-        f"Incoming customer rows: "
-        f"{silver_df.count()}"
-    )
-
-    # --------------------------------------------------------
-    # Read Silver orders
-    #
-    # Customers do not contain a business timestamp.
-    # We therefore derive the initial SCD2 valid_from
-    # from the earliest order purchase timestamp.
-    # --------------------------------------------------------
-
-    orders_df = read_silver(
-        spark,
-        batch_id,
-        "orders",
-    )
+    print(f"Incoming customer rows: {customers_df.count()}")
 
     min_order_timestamp = (
         orders_df
         .selectExpr(
-            """
-            min(
-                cast(order_purchase_timestamp as timestamp)
-            ) as min_order_timestamp
-            """
+            "min(cast(order_purchase_timestamp as timestamp)) "
+            "as min_order_timestamp"
         )
         .first()["min_order_timestamp"]
     )
 
     if min_order_timestamp is None:
         raise ValueError(
-            "Could not determine initial customer "
-            "valid_from timestamp from orders."
+            "Could not determine initial customer valid_from "
+            "timestamp from orders."
         )
 
-    print(
-        f"Initial customer valid_from: "
-        f"{min_order_timestamp}"
-    )
-
-    # --------------------------------------------------------
-    # Prepare incoming records
-    # --------------------------------------------------------
-
     incoming = prepare_customers(
-        silver_df,
+        customers_df,
         min_order_timestamp,
     )
 
-    # --------------------------------------------------------
-    # Initial load
-    # --------------------------------------------------------
+    if not dimension_exists(spark, GOLD_TABLE_PATH):
+        print("Building initial dim_customer DataFrame.")
+        result = incoming
+    else:
+        current_dim = read_dimension(spark, GOLD_TABLE_PATH)
 
-    if not dimension_exists(
-        spark,
-        GOLD_TABLE_PATH,
-    ):
-
-        print(
-            "dim_customer does not exist."
-        )
-
-        print(
-            "Performing initial dimension load."
-        )
-
-        validate_unique_key(
+        result = process_scd2(
+            current_dim,
             incoming,
-            ["customer_key"],
+            batch_timestamp,
         )
 
-        write_gold_table(
-            incoming,
-            GOLD_TABLE_PATH,
-        )
+    # Materialize the result before main.py publishes it.
+    # This is important because the result may depend on the
+    # existing Gold path that will eventually be overwritten.
+    result = result.cache()
+    result.count()
 
-        print(
-            "Initial dim_customer load completed."
-        )
+    return result
 
-        return
-
-    # --------------------------------------------------------
-    # Existing dimension → SCD2
-    # --------------------------------------------------------
-
-    current_dim = read_dimension(
-        spark,
-        GOLD_TABLE_PATH,
-    )
-
-    final_dim = process_scd2(
-        current_dim,
-        incoming,
-        batch_timestamp,
-    )
-
-    # Materialize before overwriting the source path.
-    final_dim = final_dim.cache()
-    final_dim.count()
-
-    # --------------------------------------------------------
-    # Validate
-    # --------------------------------------------------------
-
-    validate_unique_key(
-        final_dim,
-        ["customer_key"],
-    )
-
-    # --------------------------------------------------------
-    # Write Gold
-    # --------------------------------------------------------
-
-    write_gold_table(
-        final_dim,
-        GOLD_TABLE_PATH,
-    )
-
-    final_dim.unpersist()
-
-    print(
-        "dim_customer SCD2 processing "
-        "completed successfully."
-    )
-
-
-# ============================================================
-# Standalone execution
-#
-# This can be removed later when gold/main.py becomes the
-# single Gold orchestrator.
-# ============================================================
 
 def main():
-
-    spark = create_spark_session(
-        "ShopFlow-Gold-dim-customer"
-    )
+    # Optional standalone test. This builds the DataFrame but
+    # deliberately does not publish it to Gold.
+    spark = create_spark_session("ShopFlow-Gold-dim-customer")
 
     try:
-
         batch_id = get_latest_successful_batch_id()
 
         if batch_id is None:
-            raise ValueError(
-                "No successful ingestion batch found."
-            )
+            raise ValueError("No successful ingestion batch found.")
 
-        print(
-            f"Processing batch: {batch_id}"
-        )
-
-        build_dim_customer(
-            spark,
-            batch_id,
-        )
+        df = build_dim_customer(spark, batch_id)
+        df.printSchema()
+        print(f"Prepared customer dimension rows: {df.count()}")
+        df.unpersist()
 
     finally:
-
         spark.stop()
-
-        print(
-            "Spark session stopped."
-        )
 
 
 if __name__ == "__main__":

@@ -44,7 +44,55 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  spark:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: shopflow-spark
+    working_dir: /app
+    mem_limit: 4g
+    cpus: 3
+    environment:
+      MINIO_ENDPOINT: http://shopflow-minio:9000
+      MINIO_ACCESS_KEY: shopflow_admin
+      MINIO_SECRET_KEY: shopflow_minio_dev_password
+
+      PG_HOST: shopflow-postgres
+      PG_PORT: "5432"
+      PG_DB: shopflow_metadata
+      PG_USER: shopflow
+      PG_PASSWORD: shopflow_dev_password
+
+      BUCKET: shopflow
+
+      CH_HOST: shopflow-clickhouse
+      CH_PORT: "8123"
+      CH_DATABASE: shopflow
+      CH_USER: shopflow
+      CH_PASSWORD: shopflow_dev_password
+    volumes:
+      - ./data/olist:/app/data/olist:ro
+    networks:
+      - default
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    container_name: shopflow-clickhouse
+    environment:
+      CLICKHOUSE_DB: shopflow
+      CLICKHOUSE_USER: shopflow
+      CLICKHOUSE_PASSWORD: shopflow_dev_password
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    ports:
+      - "8123:8123"
+      - "9002:9000"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    networks:
+      - default
     
 volumes:
   postgres_data:
   minio_data:
+  clickhouse_data:

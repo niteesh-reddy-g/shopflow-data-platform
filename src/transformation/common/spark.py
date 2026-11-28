@@ -34,6 +34,12 @@ def create_spark_session(app_name: str) -> SparkSession:
             "spark.hadoop.fs.s3a.connection.ssl.enabled",
             "false",
         )
+        .config(
+            "spark.sql.shuffle.partitions", "8",
+        )
+        .config(
+            "spark.sql.adaptive.enabled", "true"
+        )
         .getOrCreate()
     )
 

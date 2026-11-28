@@ -31,29 +31,36 @@ def validate_foreign_key(
         dim_df: DataFrame,
         dim_key: str
 ) -> None:
-    invalid = (
+    fact_keys = (
         fact_df
-        .select(fact_key)
-        .where(col(fact_key).isNotNull())
+        .select(col(fact_key).alias("_fact_key"))
+        .where(col("_fact_key").isNotNull())
+    )
+
+    dim_keys = dim_df.select(
+        col(dim_key).alias("_dim_key")
+    )
+
+    invalid = (
+        fact_keys
         .join(
-            dim_df.select(dim_key),
-            col(fact_key) == col(dim_key),
+            dim_keys,
+            col("_fact_key") == col("_dim_key"),
             "left_anti",
         )
         .count()
     )
-
     if invalid > 0:
         raise ValueError(
             f"{fact_key} contains {invalid} invalid foreign keys."
         )
 
-def validate_row_counts(
+def validate_row_count(
         df: DataFrame,
         minimum_rows: int=1,
 ) -> None:
     count = df.count()
     if count < minimum_rows:
         raise ValueError(
-            f"Row count {count} is below minimum m{minimum_rows}"
+            f"Row count {count} is below minimum {minimum_rows}"
         )

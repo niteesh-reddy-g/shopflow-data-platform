@@ -10,20 +10,15 @@ from pyspark.sql.functions import (
     quarter,
     sequence,
     to_date,
+    weekofyear,
     year,
 )
 
-
-from transformation.common.paths import gold_dimension_path
 from transformation.common.spark import create_spark_session
 from transformation.gold.common import (
     add_hash_key,
-    validate_unique_key,
-    write_gold_table,
+    validate_unique_key
 )
-
-
-GOLD_TABLE_PATH = gold_dimension_path("dim_date")
 
 
 def build_dim_date(
@@ -74,7 +69,7 @@ def build_dim_date(
         )
         .withColumn(
             "week_of_year",
-            date_format("date", "w").cast("int"),
+            weekofyear("date"),
         )
     )
 
@@ -106,11 +101,6 @@ def main():
         validate_unique_key(
             dim_date,
             ["date_key"],
-        )
-
-        write_gold_table(
-            dim_date,
-            GOLD_TABLE_PATH,
         )
 
         print(

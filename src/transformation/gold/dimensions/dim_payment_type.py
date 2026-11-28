@@ -1,18 +1,13 @@
 from pyspark.sql import DataFrame, SparkSession
 
-from transformation.common.paths import gold_dimension_path
 from transformation.common.database import get_latest_successful_batch_id
 from transformation.common.spark import create_spark_session
 
 from transformation.gold.common import (
     add_hash_key,
     read_silver,
-    validate_unique_key,
-    write_gold_table,
+    validate_unique_key
 )
-
-
-GOLD_TABLE_PATH = gold_dimension_path("dim_payment_type")
 
 
 def build_dim_payment_type(
@@ -61,11 +56,6 @@ def build_payment_type_dimension(
     validate_unique_key(
         dim_payment_type,
         ["payment_type_key"],
-    )
-
-    write_gold_table(
-        dim_payment_type,
-        GOLD_TABLE_PATH,
     )
 
     print(

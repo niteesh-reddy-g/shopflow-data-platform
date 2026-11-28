@@ -1,3 +1,4 @@
+
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.functions import (
     col,
@@ -9,31 +10,26 @@ from pyspark.sql.functions import (
 from transformation.common.database import get_latest_successful_batch_id
 from transformation.common.spark import create_spark_session
 
-from transformation.gold.common import (
-    read_dimension,
-    read_silver,
-    validate_unique_key,
-    write_gold_table,
-)
+from transformation.gold.common import read_silver
+from transformation.gold.quality import validate_unique_key
 
 
-GOLD_TABLE_PATH = "s3a://shopflow/gold/fact_sales"
-
-
-CUSTOMER_DIM_PATH = "s3a://shopflow/gold/dim_customer"
-PRODUCT_DIM_PATH = "s3a://shopflow/gold/dim_product"
-SELLER_DIM_PATH = "s3a://shopflow/gold/dim_seller"
-ORDER_DIM_PATH = "s3a://shopflow/gold/dim_order"
-
+# ============================================================
+# Build fact_sales
+# ============================================================
 
 def build_fact_sales(
     spark: SparkSession,
     batch_id: str,
+    dim_customer: DataFrame,
+    dim_product: DataFrame,
+    dim_seller: DataFrame,
+    dim_order: DataFrame,
 ) -> DataFrame:
 
-    # ---------------------------------------------------------
-    # Read Silver
-    # ---------------------------------------------------------
+    # --------------------------------------------------------
+    # Read Silver order items
+    # --------------------------------------------------------
 
     order_items = read_silver(
         spark,
@@ -41,37 +37,11 @@ def build_fact_sales(
         "order_items",
     )
 
-    print(
-        f"Silver order item rows: {order_items.count()}"
-    )
+    print(f"Silver order item rows: {order_items.count()}")
 
-    # ---------------------------------------------------------
-    # Read dimensions
-    # ---------------------------------------------------------
-
-    dim_order = read_dimension(
-        spark,
-        ORDER_DIM_PATH,
-    )
-
-    dim_customer = read_dimension(
-        spark,
-        CUSTOMER_DIM_PATH,
-    )
-
-    dim_product = read_dimension(
-        spark,
-        PRODUCT_DIM_PATH,
-    )
-
-    dim_seller = read_dimension(
-        spark,
-        SELLER_DIM_PATH,
-    )
-
-    # ---------------------------------------------------------
-    # Join Order
-    # ---------------------------------------------------------
+    # --------------------------------------------------------
+    # Join order dimension
+    # --------------------------------------------------------
 
     sales = (
         order_items.alias("oi")
@@ -94,45 +64,12 @@ def build_fact_sales(
         )
     )
 
-    # ---------------------------------------------------------
-    # Resolve SCD2 Customer
+    # --------------------------------------------------------
+    # Resolve SCD2 customer version
     #
-    # Customer version must be valid when the order was purchased.
-    # ---------------------------------------------------------
-
-    print("=== CUSTOMER DIMENSION SAMPLE ===")
-    dim_customer.select(
-        "customer_id",
-        "valid_from",
-        "valid_to",
-        "is_current",
-    ).show(20, truncate=False)
-
-    print("=== SALES SAMPLE ===")
-    sales.select(
-        "customer_id",
-        "order_purchase_timestamp",
-    ).show(20, truncate=False)
-
-    test = (
-        sales.alias("s")
-        .join(
-            dim_customer.alias("c"),
-            col("s.customer_id") == col("c.customer_id"),
-            "left",
-        )
-        .select(
-            col("s.customer_id"),
-            col("s.order_purchase_timestamp"),
-            col("c.customer_key"),
-            col("c.valid_from"),
-            col("c.valid_to"),
-            col("c.is_current"),
-        )
-    )
-    
-    print("=== CUSTOMER NATURAL KEY JOIN ===")
-    test.show(20, truncate=False)
+    # Match the customer version valid at order purchase time.
+    # valid_from is inclusive; valid_to is exclusive.
+    # --------------------------------------------------------
 
     sales = (
         sales.alias("s")
@@ -140,16 +77,13 @@ def build_fact_sales(
             dim_customer.alias("c"),
             (
                 (col("s.customer_id") == col("c.customer_id"))
-                &
-                (
+                & (
                     col("s.order_purchase_timestamp")
                     >= col("c.valid_from")
                 )
-                &
-                (
+                & (
                     col("c.valid_to").isNull()
-                    |
-                    (
+                    | (
                         col("s.order_purchase_timestamp")
                         < col("c.valid_to")
                     )
@@ -163,9 +97,9 @@ def build_fact_sales(
         )
     )
 
-    # ---------------------------------------------------------
-    # Join Product
-    # ---------------------------------------------------------
+    # --------------------------------------------------------
+    # Join product dimension
+    # --------------------------------------------------------
 
     sales = (
         sales.alias("s")
@@ -180,9 +114,9 @@ def build_fact_sales(
         )
     )
 
-    # ---------------------------------------------------------
-    # Join Seller
-    # ---------------------------------------------------------
+    # --------------------------------------------------------
+    # Join seller dimension
+    # --------------------------------------------------------
 
     sales = (
         sales.alias("s")
@@ -197,9 +131,9 @@ def build_fact_sales(
         )
     )
 
-    # ---------------------------------------------------------
-    # Create date key + measures
-    # ---------------------------------------------------------
+    # --------------------------------------------------------
+    # Derive date key and sales measure
+    # --------------------------------------------------------
 
     fact_sales = (
         sales
@@ -212,11 +146,8 @@ def build_fact_sales(
         )
         .withColumn(
             "line_total_amount",
-            (
-                coalesce(col("price"), lit(0))
-                +
-                coalesce(col("freight_value"), lit(0))
-            ),
+            coalesce(col("price"), lit(0))
+            + coalesce(col("freight_value"), lit(0)),
         )
         .select(
             # Dimension foreign keys
@@ -226,7 +157,7 @@ def build_fact_sales(
             "seller_key",
             "order_date_key",
 
-            # Degenerate/business identifiers
+            # Business identifiers
             "order_id",
             "order_item_id",
 
@@ -244,14 +175,15 @@ def build_fact_sales(
     return fact_sales
 
 
+# ============================================================
+# Standalone testing
+# ============================================================
+
 def main():
 
-    spark = create_spark_session(
-        "ShopFlow-Gold-fact-sales"
-    )
+    spark = create_spark_session("ShopFlow-Gold-fact-sales-test")
 
     try:
-
         batch_id = get_latest_successful_batch_id()
 
         if batch_id is None:
@@ -259,76 +191,56 @@ def main():
                 "No successful Olist ingestion batch found."
             )
 
-        print(
-            f"Processing batch: {batch_id}"
+        # Build dimensions without publishing them to Gold.
+        # This test assumes these builders have also been
+        # refactored to return DataFrames without writing.
+        from transformation.gold.dimensions.dim_customer import (
+            build_dim_customer,
         )
+        from transformation.gold.dimensions.dim_product import (
+            build_product_dimension,
+        )
+        from transformation.gold.dimensions.dim_seller import (
+            build_seller_dimension,
+        )
+        from transformation.gold.dimensions.dim_order import (
+            build_order_dimension,
+        )
+
+        dim_customer = build_dim_customer(spark, batch_id)
+        dim_product = build_product_dimension(spark, batch_id)
+        dim_seller = build_seller_dimension(spark, batch_id)
+        dim_order = build_order_dimension(spark, batch_id)
 
         fact_sales = build_fact_sales(
             spark,
             batch_id,
+            dim_customer=dim_customer,
+            dim_product=dim_product,
+            dim_seller=dim_seller,
+            dim_order=dim_order,
         )
 
-        print(
-            f"Fact sales rows: {fact_sales.count()}"
-        )
-
-        # -----------------------------------------------------
-        # Validate fact grain
-        # -----------------------------------------------------
+        print(f"Fact sales rows: {fact_sales.count()}")
 
         validate_unique_key(
             fact_sales,
-            [
-                "order_id",
-                "order_item_id",
-            ],
+            ["order_id", "order_item_id"],
         )
 
-        # -----------------------------------------------------
-        # Validate foreign keys
-        # -----------------------------------------------------
+        print("fact_sales grain validation passed.")
 
-        required_keys = [
-            "order_key",
-            "customer_key",
-            "product_key",
-            "seller_key",
-            "order_date_key",
-        ]
-
-        for key in required_keys:
-
-            null_count = (
-                fact_sales
-                .filter(col(key).isNull())
-                .count()
-            )
-
-            if null_count > 0:
-                raise ValueError(
-                    f"{key} contains {null_count} NULL values."
-                )
-
-        # -----------------------------------------------------
-        # Write Gold
-        # -----------------------------------------------------
-
-        write_gold_table(
-            fact_sales,
-            GOLD_TABLE_PATH,
-        )
-
-        print(
-            "fact_sales processing completed successfully."
-        )
+        for df in (
+            dim_customer,
+            dim_product,
+            dim_seller,
+            dim_order,
+        ):
+            df.unpersist()
 
     finally:
-
         spark.stop()
-
-        print(
-            "Spark session stopped."
-        )
+        print("Spark session stopped.")
 
 
 if __name__ == "__main__":

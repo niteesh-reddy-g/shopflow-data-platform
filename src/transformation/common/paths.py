@@ -20,3 +20,6 @@ def gold_dimension_path(
         f"s3a://{BUCKET}/gold/"
         f"{dimension_name}"
     )
+
+def gold_run_table_path(run_id: int, table_name: str) -> str:
+    return f"s3a://shopflow/gold/runs/run_id={run_id}/{table_name}"
