@@ -48,3 +48,17 @@ CREATE INDEX idx_batch_runs_status
 
 CREATE INDEX idx_batch_runs_started_at
     ON batch_runs(started_at);
+
+
+-- Gold execution metadata (used by transformation/common/database.py)
+CREATE TABLE IF NOT EXISTS gold_batch_runs (
+    run_id             BIGSERIAL PRIMARY KEY,
+    batch_id           VARCHAR(100) NOT NULL REFERENCES batch_runs(batch_id),
+    status             VARCHAR(20) NOT NULL DEFAULT 'RUNNING',
+    started_at         TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at       TIMESTAMPTZ,
+    records_processed  BIGINT DEFAULT 0,
+    error_message      TEXT,
+    CONSTRAINT gold_batch_runs_status_check
+        CHECK (status IN ('RUNNING', 'SUCCESS', 'FAILED'))
+);

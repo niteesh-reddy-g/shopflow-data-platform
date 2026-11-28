@@ -14,6 +14,7 @@ services:
     
     volumes: 
       - postgres_data:/var/lib/postgresql/
+      - ./infrastructure/postgres/init:/docker-entrypoint-initdb.d:ro
     
     healthcheck: 
       test: ["CMD-SHELL", "pg_isready -U shopflow -d shopflow_metadata"]
@@ -22,7 +23,7 @@ services:
       retries: 5
 
   minio:
-    image: minio/minio:latest
+    image: cgr.dev/chainguard/minio:latest
     container_name: shopflow-minio
     restart: unless-stopped
 
@@ -38,12 +39,6 @@ services:
       - minio_data:/data
     
     command: server /data --console-address ":9001"
-
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
 
   spark:
     build:
