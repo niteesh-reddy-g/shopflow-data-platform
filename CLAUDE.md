@@ -26,3 +26,17 @@ Olist e-commerce batch pipeline (medallion): CSV → Bronze (MinIO) → Silver (
 ## Rules
 - Do only what's asked; ask before editing tracked files, starting containers, or running the pipeline.
 - Never commit `.env` or secrets.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues (`niteesh-reddy-g/shopflow-data-platform`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md`.
