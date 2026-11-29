@@ -4,7 +4,10 @@ import os
 import clickhouse_connect
 from pyspark.sql.functions import lit
 
-from transformation.common.database import get_latest_successful_gold_run
+from transformation.common.database import (
+    get_latest_successful_gold_run,
+    stage_run,
+)
 from transformation.common.spark import create_spark_session
 from transformation.gold.snapshot import GOLD_TABLES, GoldSnapshots
 
@@ -108,20 +111,23 @@ def main():
     client = None
 
     try:
-        spark = create_spark_session("ShopFlow_ClickHouse_Loader")
-        client = create_clickhouse_client()
+        with stage_run("WAREHOUSE_LOAD", batch_id, run_id) as stage:
+            spark = create_spark_session("ShopFlow_ClickHouse_Loader")
+            client = create_clickhouse_client()
 
-        client.command("SELECT 1")
+            client.command("SELECT 1")
 
-        total_rows = 0
+            total_rows = 0
 
-        for table_name in GOLD_TABLES:
-            total_rows += load_table(
-                spark,
-                client,
-                table_name,
-                run_id,
-            )
+            for table_name in GOLD_TABLES:
+                total_rows += load_table(
+                    spark,
+                    client,
+                    table_name,
+                    run_id,
+                )
+
+            stage.records_processed = total_rows
 
         print("\n" + "=" * 60)
         print("CLICKHOUSE LOAD COMPLETED SUCCESSFULLY")

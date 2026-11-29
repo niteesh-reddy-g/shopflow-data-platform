@@ -47,7 +47,7 @@ def test_failed_ingestion_is_recorded_as_failed(ingest, monkeypatch, tmp_path):
         with connect() as conn:
             rows = conn.execute(
                 """
-                SELECT batch_id, status
+                SELECT batch_id, status, error_message
                 FROM batch_runs
                 WHERE pipeline_name = 'olist_batch_ingestion'
                   AND started_at >= %s
@@ -55,7 +55,8 @@ def test_failed_ingestion_is_recorded_as_failed(ingest, monkeypatch, tmp_path):
                 (started_after,),
             ).fetchall()
 
-        statuses = [status for _, status in rows]
+        statuses = [status for _, status, _ in rows]
+        errors = [error for _, _, error in rows]
     finally:
         with connect() as conn:
             conn.execute(
@@ -73,3 +74,4 @@ def test_failed_ingestion_is_recorded_as_failed(ingest, monkeypatch, tmp_path):
             )
 
     assert statuses == ["FAILED"]
+    assert "Missing source file" in errors[0]

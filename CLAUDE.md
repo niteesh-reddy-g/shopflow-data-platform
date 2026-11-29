@@ -19,10 +19,12 @@ Olist e-commerce batch pipeline (medallion): CSV → Bronze (MinIO) → Silver (
 - `SPARK_S3A_JARS_DIR` (optional, `.env`): directory of cached hadoop-aws jars (`~/.ivy2.5.2/jars`). Skips Spark package resolution; startup ~25s instead of 1-4 min.
 - `SHOPFLOW_BATCH_ID`: set by `run_transformations.py` so Silver and Gold process the same batch. Unset, stages use the latest successful batch.
 - Tests: `JAVA_HOME=~/.local/jdk/jdk-* .venv/bin/python -m pytest tests` (local Spark, temp dir). `test_batch_run.py` and `test_ingestion_failure.py` use the local Postgres and skip if it is down.
+- `OLIST_DATA_DIR` (optional): CSV folder for ingestion, default `data/olist`.
+- Run history: `batch_run` (ingestion) and `stage_run` (Silver, warehouse load) in `transformation/common/database.py` record status and `error_message`; Gold uses `gold_batch_runs`. The `pipeline_run_history` view joins all four.
 - Gold paths and the ten-table list live in `transformation/gold/snapshot.py`; run bookkeeping lives in `transformation/common/database.py` (`batch_run` block). Terms: `GLOSSARY.md`.
 
 ## Known setup gaps
-- Postgres init dir isn't mounted in compose; ClickHouse schema and MinIO bucket `shopflow` aren't auto-created.
+- Postgres init dir isn't mounted in compose: apply `infrastructure/postgres/init/*.sql` in order (idempotent from 002 on). ClickHouse schema and MinIO bucket `shopflow` aren't auto-created.
 
 ## Rules
 - Do only what's asked; ask before editing tracked files, starting containers, or running the pipeline.

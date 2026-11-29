@@ -102,12 +102,19 @@ def batch_run(batch_id: str, pipeline_name: str, source_name: str):
 
         try:
             yield run
-        except Exception:
+        except Exception as exc:
             conn.rollback()
-            _finish_batch(conn, batch_id, "FAILED", 0)
+            _finish_batch(
+                conn, batch_id, "FAILED", 0, failure_message(exc)
+            )
             raise
 
         _finish_batch(conn, batch_id, "SUCCESS", run.records_processed)
+
+
+def failure_message(exc: BaseException) -> str:
+    """Text stored in error_message: the exception type and its message."""
+    return f"{type(exc).__name__}: {exc}"[:4000]
 
 
 def _finish_batch(
@@ -115,21 +122,88 @@ def _finish_batch(
     batch_id: str,
     status: str,
     records_processed: int,
+    error_message: str | None = None,
 ) -> None:
     conn.execute(
         """
         UPDATE batch_runs
         SET completed_at = %s,
             status = %s,
-            records_processed = %s
+            records_processed = %s,
+            error_message = %s
         WHERE batch_id = %s
         """,
         (
             datetime.now(UTC),
             status,
             records_processed,
+            error_message,
             batch_id,
         ),
+    )
+    conn.commit()
+
+
+class StageRun:
+    """Handle for a stage inside `stage_run`."""
+
+    def __init__(self) -> None:
+        self.records_processed: int | None = None
+
+
+@contextmanager
+def stage_run(stage: str, batch_id: str, gold_run_id: int | None = None):
+    """
+    Record a Silver or warehouse-load execution in pipeline_stage_runs.
+
+    Same contract as `batch_run`: RUNNING is committed on entry, a
+    normal exit marks SUCCESS, an exception marks FAILED with the
+    reason and re-raises.
+    """
+
+    with connect() as conn:
+        stage_run_id = conn.execute(
+            """
+            INSERT INTO pipeline_stage_runs (stage, batch_id, gold_run_id)
+            VALUES (%s, %s, %s)
+            RETURNING stage_run_id
+            """,
+            (stage, batch_id, gold_run_id),
+        ).fetchone()[0]
+        conn.commit()
+
+        run = StageRun()
+
+        try:
+            yield run
+        except Exception as exc:
+            _finish_stage(
+                conn, stage_run_id, "FAILED", None, failure_message(exc)
+            )
+            raise
+
+        _finish_stage(
+            conn, stage_run_id, "SUCCESS", run.records_processed, None
+        )
+
+
+def _finish_stage(
+    conn: psycopg.Connection,
+    stage_run_id: int,
+    status: str,
+    records_processed: int | None,
+    error_message: str | None,
+) -> None:
+    conn.execute(
+        """
+        UPDATE pipeline_stage_runs
+        SET completed_at = CURRENT_TIMESTAMP,
+            status = %s,
+            records_processed = %s,
+            error_message = %s
+        WHERE stage_run_id = %s
+        """,
+        (status, records_processed, error_message, stage_run_id),
     )
     conn.commit()
 

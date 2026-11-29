@@ -2,7 +2,7 @@
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.functions import avg, col, count, first, lit, try_to_timestamp, when
 
-from transformation.common.database import resolve_batch_id
+from transformation.common.database import resolve_batch_id, stage_run
 from transformation.common.paths import bronze_path, silver_path
 from transformation.common.schemas import (
     category_translation_schema,
@@ -360,14 +360,16 @@ def main():
             f"Processing batch: {batch_id}"
         )
 
-        for dataset_name, config in DATASETS.items():
+        with stage_run("SILVER", batch_id):
 
-            process_dataset(
-                spark,
-                batch_id,
-                dataset_name,
-                config,
-            )
+            for dataset_name, config in DATASETS.items():
+
+                process_dataset(
+                    spark,
+                    batch_id,
+                    dataset_name,
+                    config,
+                )
 
         print(
             "\nSilver transformation "

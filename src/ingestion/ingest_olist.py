@@ -21,7 +21,7 @@ DATASETS = {
     "category_translation": "product_category_name_translation.csv",
 }
 
-DATA_DIR = Path("data/olist")
+DATA_DIR = Path(os.getenv("OLIST_DATA_DIR", "data/olist"))
 
 MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT")
 MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY")
