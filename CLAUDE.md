@@ -16,12 +16,13 @@ Olist e-commerce batch pipeline (medallion): CSV → Bronze (MinIO) → Silver (
 - `PYTHONPATH=src` (imports are `transformation.*`).
 - Config via env vars (`.env`, gitignored): `MINIO_ENDPOINT/ACCESS_KEY/SECRET_KEY`, `BUCKET`, `PG_*`, `CH_*`. Credentials/ports in `docker-compose.yml` (host: Postgres 5433, MinIO 9000/9001, ClickHouse 8123).
 - Order: `orchestration/ingestion.py` → `orchestration/run_transformations.py` → `warehouse/load_clickhouse.py`.
+- `SPARK_S3A_JARS_DIR` (optional, `.env`): directory of cached hadoop-aws jars (`~/.ivy2.5.2/jars`). Skips Spark package resolution; startup ~25s instead of 1-4 min.
+- `SHOPFLOW_BATCH_ID`: set by `run_transformations.py` so Silver and Gold process the same batch. Unset, stages use the latest successful batch.
+- Tests: `JAVA_HOME=~/.local/jdk/jdk-* .venv/bin/python -m pytest tests` (local Spark, temp dir). `test_batch_run.py` and `test_ingestion_failure.py` use the local Postgres and skip if it is down.
+- Gold paths and the ten-table list live in `transformation/gold/snapshot.py`; run bookkeeping lives in `transformation/common/database.py` (`batch_run` block). Terms: `GLOSSARY.md`.
 
 ## Known setup gaps
-- `gold_batch_runs` is used but not in `001_metadata_schema.sql`.
 - Postgres init dir isn't mounted in compose; ClickHouse schema and MinIO bucket `shopflow` aren't auto-created.
-- Compose builds `Dockerfile` but file is `dockerfile`.
-- `minio/minio:latest` is not pullable from Docker Hub.
 
 ## Rules
 - Do only what's asked; ask before editing tracked files, starting containers, or running the pipeline.

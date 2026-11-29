@@ -4,6 +4,8 @@
 
 **Gold snapshot**: the ten Gold tables written by one Gold run under `gold/runs/run_id=<n>/<table>`. Immutable once published; publishing into an existing `run_id` fails.
 
+**Batch run**: one ingestion attempt, recorded in Postgres `batch_runs` by the `batch_run` block in `transformation/common/database.py`. `RUNNING` is committed on entry, then `SUCCESS` (with its manifests) or `FAILED` (manifests discarded).
+
 **Previous snapshot**: the Gold snapshot of the latest successful Gold run before the current one. `dim_customer` reads its `dim_customer` table to carry SCD2 history forward. No previous snapshot means an initial build.
 
 **Gold tables**: `dim_customer`, `dim_date`, `dim_order`, `dim_payment_type`, `dim_product`, `dim_review`, `dim_seller`, `fact_payments`, `fact_reviews`, `fact_sales`. The official list is `GOLD_TABLES` in `src/transformation/gold/snapshot.py`.

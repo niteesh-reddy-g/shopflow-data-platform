@@ -4,3 +4,4 @@ psycopg[binary]
 python-dotenv
 pyspark==4.2.0
 clickhouse-connect
+pytest
