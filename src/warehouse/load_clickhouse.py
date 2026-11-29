@@ -2,9 +2,9 @@
 import os
 
 import clickhouse_connect
-import psycopg
 from pyspark.sql.functions import lit
 
+from transformation.common.database import get_latest_successful_gold_run
 from transformation.common.spark import create_spark_session
 from transformation.gold.snapshot import GOLD_TABLES, GoldSnapshots
 
@@ -12,29 +12,12 @@ from transformation.gold.snapshot import GOLD_TABLES, GoldSnapshots
 def get_latest_successful_run():
     """Retrieve the latest successful Gold run from PostgreSQL."""
 
-    with psycopg.connect(
-        host=os.environ["PG_HOST"],
-        port=os.environ.get("PG_PORT", "5432"),
-        dbname=os.environ["PG_DB"],
-        user=os.environ["PG_USER"],
-        password=os.environ["PG_PASSWORD"],
-    ) as conn:
+    latest = get_latest_successful_gold_run()
 
-        row = conn.execute(
-            """
-            SELECT run_id, batch_id
-            FROM gold_batch_runs
-            WHERE status = 'SUCCESS'
-              AND completed_at IS NOT NULL
-            ORDER BY completed_at DESC, run_id DESC
-            LIMIT 1
-            """
-        ).fetchone()
-
-    if row is None:
+    if latest is None:
         raise RuntimeError("No successful Gold run found.")
 
-    return row[0], row[1]
+    return latest
 
 
 def create_clickhouse_client():

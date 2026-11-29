@@ -1,32 +1,21 @@
-from pyspark.sql import SparkSession, DataFrame
-from pyspark.sql.functions import (
-    col,
-    try_to_timestamp,
-    when,
-    count,
-    first,
-    avg,
-    lit
-)
-import os
-import psycopg
 
+from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql.functions import avg, col, count, first, lit, try_to_timestamp, when
+
+from transformation.common.database import resolve_batch_id
+from transformation.common.paths import bronze_path, silver_path
 from transformation.common.schemas import (
-    orders_schema,
+    category_translation_schema,
     customers_schema,
+    geolocation_schema,
     order_items_schema,
     order_payments_schema,
     order_reviews_schema,
+    orders_schema,
     products_schema,
     sellers_schema,
-    geolocation_schema,
-    category_translation_schema,
 )
-
-from transformation.common.paths import bronze_path, silver_path
 from transformation.common.spark import create_spark_session
-from transformation.common.database import get_latest_successful_batch_id
-
 
 # ============================================================
 # Dataset configuration
@@ -360,7 +349,7 @@ def main():
 
     try:
 
-        batch_id = get_latest_successful_batch_id()
+        batch_id = resolve_batch_id()
 
         if batch_id is None:
             raise ValueError(

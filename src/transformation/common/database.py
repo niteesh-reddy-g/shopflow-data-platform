@@ -1,9 +1,10 @@
 import os
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
 from dotenv import load_dotenv
-
 
 load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 
@@ -15,7 +16,125 @@ PG_USER = os.getenv("PG_USER")
 PG_PASSWORD = os.getenv("PG_PASSWORD")
 
 
-def get_latest_successful_batch_id() -> str:
+def connect() -> psycopg.Connection:
+    return psycopg.connect(
+        host=PG_HOST,
+        port=PG_PORT,
+        dbname=PG_DB,
+        user=PG_USER,
+        password=PG_PASSWORD,
+    )
+
+
+class BatchRun:
+    """Handle for an ingestion batch inside `batch_run`."""
+
+    def __init__(self, conn: psycopg.Connection, batch_id: str):
+        self._conn = conn
+        self.batch_id = batch_id
+        self.records_processed = 0
+
+    def add_manifest(
+        self,
+        dataset_name: str,
+        source_file: str,
+        row_count: int,
+        storage_path: str,
+        checksum: str,
+    ) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO ingestion_manifests (
+                batch_id,
+                dataset_name,
+                source_file,
+                row_count,
+                storage_path,
+                checksum
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (
+                self.batch_id,
+                dataset_name,
+                source_file,
+                row_count,
+                storage_path,
+                checksum,
+            ),
+        )
+
+        self.records_processed += row_count
+
+
+@contextmanager
+def batch_run(batch_id: str, pipeline_name: str, source_name: str):
+    """
+    Record an ingestion batch in batch_runs.
+
+    RUNNING is committed on entry. A normal exit marks SUCCESS and
+    commits it with the manifests added inside the block. An exception
+    discards the manifests, marks FAILED and re-raises.
+    """
+
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO batch_runs (
+                batch_id,
+                pipeline_name,
+                source_name,
+                started_at,
+                status
+            )
+            VALUES (%s, %s, %s, %s, 'RUNNING')
+            """,
+            (
+                batch_id,
+                pipeline_name,
+                source_name,
+                datetime.now(UTC),
+            ),
+        )
+        conn.commit()
+
+        run = BatchRun(conn, batch_id)
+
+        try:
+            yield run
+        except Exception:
+            conn.rollback()
+            _finish_batch(conn, batch_id, "FAILED", 0)
+            raise
+
+        _finish_batch(conn, batch_id, "SUCCESS", run.records_processed)
+
+
+def _finish_batch(
+    conn: psycopg.Connection,
+    batch_id: str,
+    status: str,
+    records_processed: int,
+) -> None:
+    conn.execute(
+        """
+        UPDATE batch_runs
+        SET completed_at = %s,
+            status = %s,
+            records_processed = %s
+        WHERE batch_id = %s
+        """,
+        (
+            datetime.now(UTC),
+            status,
+            records_processed,
+            batch_id,
+        ),
+    )
+    conn.commit()
+
+
+def get_latest_successful_batch_id() -> str | None:
 
     query = """
         SELECT batch_id
@@ -26,19 +145,21 @@ def get_latest_successful_batch_id() -> str:
         LIMIT 1;
     """
 
-    with psycopg.connect(
-        host=PG_HOST,
-        port=PG_PORT,
-        dbname=PG_DB,
-        user=PG_USER,
-        password=PG_PASSWORD,
-    ) as conn:
-
-        with conn.cursor() as cur:
-            cur.execute(query)
-            result = cur.fetchone()
+    with connect() as conn:
+        result = conn.execute(query).fetchone()
 
     return result[0] if result else None
+
+
+def resolve_batch_id() -> str | None:
+    """
+    Batch a stage should process: the one the orchestrator pinned in
+    SHOPFLOW_BATCH_ID, otherwise the latest successful batch. Pinning
+    keeps Silver and Gold on the same batch if an ingestion finishes
+    between them.
+    """
+
+    return os.getenv("SHOPFLOW_BATCH_ID") or get_latest_successful_batch_id()
 
 
 def start_gold_run(batch_id: str) -> int:
@@ -52,16 +173,8 @@ def start_gold_run(batch_id: str) -> int:
         RETURNING run_id;
     """
 
-    with psycopg.connect(
-        host=PG_HOST,
-        port=PG_PORT,
-        dbname=PG_DB,
-        user=PG_USER,
-        password=PG_PASSWORD,
-    ) as conn:
-        with conn.cursor() as cur:
-            cur.execute(query, (batch_id,))
-            run_id = cur.fetchone()[0]
+    with connect() as conn:
+        run_id = conn.execute(query, (batch_id,)).fetchone()[0]
 
     return run_id
 
@@ -85,39 +198,33 @@ def finish_gold_run(
         WHERE run_id = %s;
     """
 
-    with psycopg.connect(
-        host=PG_HOST,
-        port=PG_PORT,
-        dbname=PG_DB,
-        user=PG_USER,
-        password=PG_PASSWORD,
-    ) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                query,
-                (status, records_processed, error_message, run_id),
-            )
-            if cur.rowcount != 1:
-                raise ValueError(f"Gold run {run_id} was not found.")
+    with connect() as conn:
+        cur = conn.execute(
+            query,
+            (status, records_processed, error_message, run_id),
+        )
+        if cur.rowcount != 1:
+            raise ValueError(f"Gold run {run_id} was not found.")
 
-def get_latest_successful_gold_run_id() -> int | None:
+
+def get_latest_successful_gold_run() -> tuple[int, str] | None:
+    """Return (run_id, batch_id) of the latest successful Gold run."""
     query = """
-        SELECT run_id
+        SELECT run_id, batch_id
         FROM gold_batch_runs
         WHERE status = 'SUCCESS'
+          AND completed_at IS NOT NULL
         ORDER BY completed_at DESC, run_id DESC
         LIMIT 1;
     """
 
-    with psycopg.connect(
-        host=PG_HOST,
-        port=PG_PORT,
-        dbname=PG_DB,
-        user=PG_USER,
-        password=PG_PASSWORD,
-    ) as conn:
-        with conn.cursor() as cur:
-            cur.execute(query)
-            result = cur.fetchone()
+    with connect() as conn:
+        row = conn.execute(query).fetchone()
 
-    return result[0] if result else None
+    return (row[0], row[1]) if row else None
+
+
+def get_latest_successful_gold_run_id() -> int | None:
+    latest = get_latest_successful_gold_run()
+
+    return latest[0] if latest else None
