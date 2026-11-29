@@ -2,7 +2,10 @@
 import time
 from contextlib import contextmanager
 
+import psycopg
+
 from transformation.common.database import (
+    failure_message,
     finish_gold_run,
     get_latest_successful_gold_run_id,
     resolve_batch_id,
@@ -98,7 +101,6 @@ def timed_stage(name):
 def main():
     spark = None
     run_id = None
-    cached_dataframes = []
     snapshots = GoldSnapshots.default()
 
     try:
@@ -148,9 +150,6 @@ def main():
                     batch_id,
                     previous=previous_dim_customer,
                 )
-
-                if dim_customer is not None:
-                    cached_dataframes.append(dim_customer)
 
             with timed_stage("Build dim_product"):
                 dim_product = build_product_dimension(spark, batch_id)
@@ -325,10 +324,10 @@ def main():
                 finish_gold_run(
                     run_id=run_id,
                     status="FAILED",
-                    error_message=str(exc)[:4000],
+                    error_message=failure_message(exc),
                 )
                 print("Gold run metadata updated: FAILED")
-            except Exception as metadata_error:
+            except (psycopg.Error, ValueError) as metadata_error:
                 print(
                     "Failed to update Gold metadata:",
                     metadata_error,
@@ -337,15 +336,6 @@ def main():
         raise
 
     finally:
-        for df in cached_dataframes:
-            try:
-                df.unpersist()
-            except Exception as cleanup_error:
-                print(
-                    "Failed to unpersist cached DataFrame:",
-                    cleanup_error,
-                )
-
         if spark is not None:
             spark.stop()
 
