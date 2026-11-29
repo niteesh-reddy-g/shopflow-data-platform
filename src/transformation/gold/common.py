@@ -11,7 +11,7 @@ from pyspark.sql.functions import (
     trim,
 )
 
-from transformation.common.paths import gold_dimension_path, silver_path
+from transformation.common.paths import silver_path
 
 
 # ============================================================
@@ -109,63 +109,6 @@ def add_hash_key(
     return df.withColumn(
         key_column,
         hash_columns(*source_columns),
-    )
-
-
-# ============================================================
-# Dimension utilities
-# ============================================================
-
-def dimension_exists(
-    spark: SparkSession,
-    path: str,
-) -> bool:
-    """
-    Check whether a Gold dimension already exists.
-    """
-
-    try:
-        spark.read.parquet(path).limit(1).count()
-        return True
-
-    except Exception:
-        return False
-
-# ============================================================
-# Read Gold dimension
-# ============================================================
-
-def read_dimension(
-    spark: SparkSession,
-    path: str,
-) -> DataFrame:
-    """
-    Read an existing Gold dimension.
-    """
-
-    return spark.read.parquet(path)
-
-# ============================================================
-# Write Gold dimension
-# ============================================================
-
-def write_gold_table(
-    df: DataFrame,
-    path: str,
-) -> None:
-    """
-    Overwrite the Gold table with the latest
-    fully materialized curated state.
-    """
-
-    (
-        df.write
-        .mode("errorifexists")
-        .parquet(path)
-    )
-
-    print(
-        f"Gold table written to: {path}"
     )
 
 

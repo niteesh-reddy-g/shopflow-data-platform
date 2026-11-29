@@ -3,19 +3,14 @@ from datetime import datetime
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.functions import col, lit
 
-from transformation.common.paths import gold_dimension_path
 from transformation.common.database import get_latest_successful_batch_id
 from transformation.common.spark import create_spark_session
 
 from transformation.gold.common import (
     add_hash_key,
     batch_id_to_timestamp,
-    dimension_exists,
-    read_dimension,
     read_silver,
 )
-
-GOLD_TABLE_PATH = gold_dimension_path("dim_customer")
 
 
 def prepare_customers(
@@ -143,7 +138,12 @@ def process_scd2(
 def build_dim_customer(
     spark: SparkSession,
     batch_id: str,
+    previous: DataFrame | None = None,
 ) -> DataFrame:
+    """
+    `previous` is dim_customer from the previous Gold snapshot, or None
+    for an initial build.
+    """
 
     batch_timestamp = batch_id_to_timestamp(batch_id)
 
@@ -172,21 +172,18 @@ def build_dim_customer(
         min_order_timestamp,
     )
 
-    if not dimension_exists(spark, GOLD_TABLE_PATH):
+    if previous is None:
         print("Building initial dim_customer DataFrame.")
         result = incoming
     else:
-        current_dim = read_dimension(spark, GOLD_TABLE_PATH)
-
         result = process_scd2(
-            current_dim,
+            previous,
             incoming,
             batch_timestamp,
         )
 
-    # Materialize the result before main.py publishes it.
-    # This is important because the result may depend on the
-    # existing Gold path that will eventually be overwritten.
+    # Materialize once: main.py validates, joins facts and publishes
+    # this result, so recomputing it would re-read the previous snapshot.
     result = result.cache()
     result.count()
 

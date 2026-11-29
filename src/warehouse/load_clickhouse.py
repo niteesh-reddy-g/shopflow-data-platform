@@ -6,20 +6,7 @@ import psycopg
 from pyspark.sql.functions import lit
 
 from transformation.common.spark import create_spark_session
-
-
-TABLES = [
-    "dim_customer",
-    "dim_date",
-    "dim_order",
-    "dim_payment_type",
-    "dim_product",
-    "dim_review",
-    "dim_seller",
-    "fact_payments",
-    "fact_reviews",
-    "fact_sales",
-]
+from transformation.gold.snapshot import GOLD_TABLES, GoldSnapshots
 
 
 def get_latest_successful_run():
@@ -65,15 +52,12 @@ def create_clickhouse_client():
 def load_table(spark, client, table_name, run_id):
     """Load one Gold Parquet table into ClickHouse."""
 
-    gold_path = (
-        f"s3a://shopflow/gold/runs/"
-        f"run_id={run_id}/{table_name}"
-    )
+    snapshots = GoldSnapshots.default()
 
     print(f"\nLoading {table_name}", flush=True)
-    print(f"Gold source: {gold_path}", flush=True)
+    print(f"Gold source: {snapshots.path(run_id, table_name)}", flush=True)
 
-    df = spark.read.parquet(gold_path)
+    df = snapshots.read(spark, run_id, table_name)
 
     # Add snapshot lineage to every row.
     df = df.withColumn("run_id", lit(run_id))
@@ -148,7 +132,7 @@ def main():
 
         total_rows = 0
 
-        for table_name in TABLES:
+        for table_name in GOLD_TABLES:
             total_rows += load_table(
                 spark,
                 client,

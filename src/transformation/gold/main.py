@@ -5,10 +5,10 @@ from contextlib import contextmanager
 from transformation.common.spark import create_spark_session
 from transformation.common.database import (
     get_latest_successful_batch_id,
+    get_latest_successful_gold_run_id,
     start_gold_run,
     finish_gold_run,
 )
-from transformation.common.paths import gold_run_table_path
 
 from transformation.gold.dimensions.dim_customer import build_dim_customer
 from transformation.gold.dimensions.dim_product import build_product_dimension
@@ -24,7 +24,7 @@ from transformation.gold.facts.fact_sales import build_fact_sales
 from transformation.gold.facts.fact_payments import build_fact_payments
 from transformation.gold.facts.fact_reviews import build_fact_reviews
 
-from transformation.gold.common import write_gold_table
+from transformation.gold.snapshot import GoldSnapshots
 
 from transformation.gold.quality import (
     validate_unique_key,
@@ -53,6 +53,7 @@ def main():
     spark = None
     run_id = None
     cached_dataframes = []
+    snapshots = GoldSnapshots.default()
 
     try:
         # ====================================================
@@ -72,11 +73,15 @@ def main():
                     "No successful Olist ingestion batch found."
                 )
 
+            # Resolve before starting this run's metadata record.
+            previous_run_id = get_latest_successful_gold_run_id()
+
             run_id = start_gold_run(batch_id)
 
             print(
                 f"Gold run started: run_id={run_id}, "
-                f"batch_id={batch_id}",
+                f"batch_id={batch_id}, "
+                f"previous_run_id={previous_run_id}",
                 flush=True,
             )
 
@@ -86,7 +91,17 @@ def main():
         with timed_stage("Build all dimensions"):
 
             with timed_stage("Build dim_customer"):
-                dim_customer = build_dim_customer(spark, batch_id)
+                previous_dim_customer = (
+                    snapshots.read(spark, previous_run_id, "dim_customer")
+                    if previous_run_id is not None
+                    else None
+                )
+
+                dim_customer = build_dim_customer(
+                    spark,
+                    batch_id,
+                    previous=previous_dim_customer,
+                )
 
                 if dim_customer is not None:
                     cached_dataframes.append(dim_customer)
@@ -328,21 +343,18 @@ def main():
                 flush=True,
             )
 
-            for df, table_name in gold_tables:
-                with timed_stage(f"Write {table_name}"):
-
-                    # Keep one data partition for fact_sales only.
-                    output_df = (
+            # Keep one data partition for fact_sales only.
+            snapshots.publish(
+                run_id,
+                {
+                    table_name: (
                         df.coalesce(1)
                         if table_name == "fact_sales"
                         else df
                     )
-
-                    output_path = gold_run_table_path(
-                        run_id, table_name
-                    )
-
-                    write_gold_table(output_df, output_path)
+                    for df, table_name in gold_tables
+                },
+            )
 
         # ====================================================
         # Count fact records

@@ -1,32 +1,24 @@
-from transformation.common.spark import create_spark_session
+import sys
 
-RUN_ID = 11
-GOLD_PATH = f"s3a://shopflow/gold/runs/run_id={RUN_ID}"
+from transformation.common.spark import create_spark_session
+from transformation.gold.snapshot import GOLD_TABLES, GoldSnapshots
 
 
 def main():
+    if len(sys.argv) != 2:
+        raise SystemExit("Usage: inspect_gold.py <run_id>")
+
+    run_id = int(sys.argv[1])
+    snapshots = GoldSnapshots.default()
     spark = create_spark_session("InspectGoldSchemas")
 
     try:
-        tables = [
-            "dim_customer",
-            "dim_date",
-            "dim_order",
-            "dim_payment_type",
-            "dim_product",
-            "dim_review",
-            "dim_seller",
-            "fact_payments",
-            "fact_reviews",
-            "fact_sales",
-        ]
-
-        for table in tables:
+        for table in GOLD_TABLES:
             print(f"\n{'=' * 60}")
             print(f"TABLE: {table}")
             print("=" * 60)
 
-            df = spark.read.parquet(f"{GOLD_PATH}/{table}")
+            df = snapshots.read(spark, run_id, table)
             df.printSchema()
 
     finally:
