@@ -1,12 +1,20 @@
 from pyspark.sql import DataFrame
+from pyspark.sql import functions as F
 from pyspark.sql.functions import col
 
+
 def validate_unique_key(df: DataFrame, columns: list[str],) -> None:
-    total = df.count()
+    # Null keys group together, same as distinct(). Stops at the first
+    # duplicate group.
+    has_duplicate = (
+        df.groupBy(*columns)
+        .agg(F.count("*").alias("_rows"))
+        .where(col("_rows") > 1)
+        .limit(1)
+        .count()
+    )
 
-    distinct = df.select(*columns).distinct().count()
-
-    if total != distinct:
+    if has_duplicate:
         raise ValueError(
             f"Duplicate key detected: {columns}"
         )

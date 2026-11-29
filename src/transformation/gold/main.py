@@ -2,36 +2,82 @@
 import time
 from contextlib import contextmanager
 
-from transformation.common.spark import create_spark_session
 from transformation.common.database import (
-    get_latest_successful_batch_id,
-    get_latest_successful_gold_run_id,
-    start_gold_run,
     finish_gold_run,
+    get_latest_successful_gold_run_id,
+    resolve_batch_id,
+    start_gold_run,
 )
-
+from transformation.common.spark import create_spark_session
 from transformation.gold.dimensions.dim_customer import build_dim_customer
-from transformation.gold.dimensions.dim_product import build_product_dimension
-from transformation.gold.dimensions.dim_seller import build_seller_dimension
+from transformation.gold.dimensions.dim_date import build_dim_date
 from transformation.gold.dimensions.dim_order import build_order_dimension
 from transformation.gold.dimensions.dim_payment_type import (
     build_payment_type_dimension,
 )
+from transformation.gold.dimensions.dim_product import build_product_dimension
 from transformation.gold.dimensions.dim_review import build_review_dimension
-from transformation.gold.dimensions.dim_date import build_dim_date
-
-from transformation.gold.facts.fact_sales import build_fact_sales
+from transformation.gold.dimensions.dim_seller import build_seller_dimension
 from transformation.gold.facts.fact_payments import build_fact_payments
 from transformation.gold.facts.fact_reviews import build_fact_reviews
-
-from transformation.gold.snapshot import GoldSnapshots
-
+from transformation.gold.facts.fact_sales import build_fact_sales
 from transformation.gold.quality import (
-    validate_unique_key,
     validate_foreign_key,
     validate_not_null,
     validate_row_count,
+    validate_unique_key,
 )
+from transformation.gold.snapshot import GoldSnapshots
+
+DIMENSION_KEYS = {
+    "dim_customer": "customer_key",
+    "dim_product": "product_key",
+    "dim_seller": "seller_key",
+    "dim_order": "order_key",
+    "dim_payment_type": "payment_type_key",
+    "dim_review": "review_key",
+    "dim_date": "date_key",
+}
+
+# unique key, columns that must not be null, and
+# (fact column, dimension table, dimension key) foreign keys.
+FACT_CHECKS = {
+    "fact_sales": {
+        "unique": ["order_id", "order_item_id"],
+        "not_null": [
+            "order_key",
+            "customer_key",
+            "product_key",
+            "seller_key",
+            "order_date_key",
+        ],
+        "foreign_keys": [
+            ("order_key", "dim_order", "order_key"),
+            ("customer_key", "dim_customer", "customer_key"),
+            ("product_key", "dim_product", "product_key"),
+            ("seller_key", "dim_seller", "seller_key"),
+            ("order_date_key", "dim_date", "date_key"),
+        ],
+    },
+    "fact_payments": {
+        "unique": ["order_id", "payment_sequential"],
+        "not_null": ["order_key", "payment_type_key", "payment_date_key"],
+        "foreign_keys": [
+            ("order_key", "dim_order", "order_key"),
+            ("payment_type_key", "dim_payment_type", "payment_type_key"),
+            ("payment_date_key", "dim_date", "date_key"),
+        ],
+    },
+    "fact_reviews": {
+        "unique": ["review_id", "order_id"],
+        "not_null": ["order_key", "review_key", "review_date_key"],
+        "foreign_keys": [
+            ("order_key", "dim_order", "order_key"),
+            ("review_key", "dim_review", "review_key"),
+            ("review_date_key", "dim_date", "date_key"),
+        ],
+    },
+}
 
 
 @contextmanager
@@ -66,7 +112,7 @@ def main():
         # Initialize Gold run
         # ====================================================
         with timed_stage("Initialize Gold run"):
-            batch_id = get_latest_successful_batch_id()
+            batch_id = resolve_batch_id()
 
             if batch_id is None:
                 raise ValueError(
@@ -188,153 +234,37 @@ def main():
         # ====================================================
         # Data-quality checks
         # ====================================================
+        frames = dict(dimensions + facts)
+
         with timed_stage("Data quality checks"):
 
             with timed_stage("Validate dimensions"):
-                dimension_keys = [
-                    (dim_customer, "customer_key"),
-                    (dim_product, "product_key"),
-                    (dim_seller, "seller_key"),
-                    (dim_order, "order_key"),
-                    (dim_payment_type, "payment_type_key"),
-                    (dim_review, "review_key"),
-                    (dim_date, "date_key"),
-                ]
+                for name, key in DIMENSION_KEYS.items():
+                    validate_unique_key(frames[name], [key])
+                    validate_row_count(frames[name])
 
-                for df, key in dimension_keys:
-                    validate_unique_key(df, [key])
-                    validate_row_count(df)
+            for fact_name, checks in FACT_CHECKS.items():
+                with timed_stage(f"Validate {fact_name}"):
+                    fact_df = frames[fact_name]
 
-            # ------------------------------------------------
-            # Fact sales validations
-            # ------------------------------------------------
-            with timed_stage("Validate fact_sales"):
+                    validate_unique_key(fact_df, checks["unique"])
+                    validate_not_null(fact_df, checks["not_null"])
 
-                validate_unique_key(
-                    fact_sales,
-                    ["order_id", "order_item_id"],
-                )
+                    for fact_key, dim_name, dim_key in checks["foreign_keys"]:
+                        validate_foreign_key(
+                            fact_df,
+                            fact_key,
+                            frames[dim_name],
+                            dim_key,
+                        )
 
-                validate_not_null(
-                    fact_sales,
-                    [
-                        "order_key",
-                        "customer_key",
-                        "product_key",
-                        "seller_key",
-                        "order_date_key",
-                    ],
-                )
-
-                sales_foreign_keys = [
-                    ("order_key", dim_order, "order_key"),
-                    ("customer_key", dim_customer, "customer_key"),
-                    ("product_key", dim_product, "product_key"),
-                    ("seller_key", dim_seller, "seller_key"),
-                    ("order_date_key", dim_date, "date_key"),
-                ]
-
-                for fact_key, dim_df, dim_key in sales_foreign_keys:
-                    validate_foreign_key(
-                        fact_sales,
-                        fact_key,
-                        dim_df,
-                        dim_key,
-                    )
-
-                validate_row_count(fact_sales)
-
-            # ------------------------------------------------
-            # Fact payments validations
-            # ------------------------------------------------
-            with timed_stage("Validate fact_payments"):
-
-                validate_unique_key(
-                    fact_payments,
-                    ["order_id", "payment_sequential"],
-                )
-
-                validate_not_null(
-                    fact_payments,
-                    [
-                        "order_key",
-                        "payment_type_key",
-                        "payment_date_key",
-                    ],
-                )
-
-                payment_foreign_keys = [
-                    ("order_key", dim_order, "order_key"),
-                    (
-                        "payment_type_key",
-                        dim_payment_type,
-                        "payment_type_key",
-                    ),
-                    ("payment_date_key", dim_date, "date_key"),
-                ]
-
-                for fact_key, dim_df, dim_key in payment_foreign_keys:
-                    validate_foreign_key(
-                        fact_payments,
-                        fact_key,
-                        dim_df,
-                        dim_key,
-                    )
-
-                validate_row_count(fact_payments)
-
-            # ------------------------------------------------
-            # Fact reviews validations
-            # ------------------------------------------------
-            with timed_stage("Validate fact_reviews"):
-
-                validate_unique_key(
-                    fact_reviews,
-                    ["review_id", "order_id"],
-                )
-
-                validate_not_null(
-                    fact_reviews,
-                    [
-                        "order_key",
-                        "review_key",
-                        "review_date_key",
-                    ],
-                )
-
-                review_foreign_keys = [
-                    ("order_key", dim_order, "order_key"),
-                    ("review_key", dim_review, "review_key"),
-                    ("review_date_key", dim_date, "date_key"),
-                ]
-
-                for fact_key, dim_df, dim_key in review_foreign_keys:
-                    validate_foreign_key(
-                        fact_reviews,
-                        fact_key,
-                        dim_df,
-                        dim_key,
-                    )
-
-                validate_row_count(fact_reviews)
+                    validate_row_count(fact_df)
 
             print("All Gold data-quality checks passed.")
 
         # ====================================================
         # Publish after all validations pass
         # ====================================================
-        gold_tables = [
-            (dim_customer, "dim_customer"),
-            (dim_product, "dim_product"),
-            (dim_seller, "dim_seller"),
-            (dim_order, "dim_order"),
-            (dim_payment_type, "dim_payment_type"),
-            (dim_review, "dim_review"),
-            (dim_date, "dim_date"),
-            (fact_sales, "fact_sales"),
-            (fact_payments, "fact_payments"),
-            (fact_reviews, "fact_reviews"),
-        ]
 
         with timed_stage("Write Gold snapshots"):
 
@@ -352,7 +282,7 @@ def main():
                         if table_name == "fact_sales"
                         else df
                     )
-                    for df, table_name in gold_tables
+                    for table_name, df in frames.items()
                 },
             )
 

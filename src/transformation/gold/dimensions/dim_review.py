@@ -2,12 +2,11 @@ from pyspark.sql import DataFrame, SparkSession
 
 from transformation.common.database import get_latest_successful_batch_id
 from transformation.common.spark import create_spark_session
-
 from transformation.gold.common import (
     add_hash_key,
     read_silver,
-    validate_unique_key
 )
+from transformation.gold.quality import validate_unique_key
 
 
 def build_dim_review(

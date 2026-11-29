@@ -1,10 +1,10 @@
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.functions import (
     col,
+    date_format,
     dayofmonth,
     dayofweek,
     dayofyear,
-    date_format,
     lit,
     month,
     quarter,
@@ -15,10 +15,7 @@ from pyspark.sql.functions import (
 )
 
 from transformation.common.spark import create_spark_session
-from transformation.gold.common import (
-    add_hash_key,
-    validate_unique_key
-)
+from transformation.gold.quality import validate_unique_key
 
 
 def build_dim_date(

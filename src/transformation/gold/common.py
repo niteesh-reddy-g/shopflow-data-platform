@@ -1,29 +1,16 @@
-import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.functions import (
+    coalesce,
     col,
+    concat_ws,
     lit,
     sha2,
-    concat_ws,
-    coalesce,
     trim,
 )
 
 from transformation.common.paths import silver_path
-
-
-# ============================================================
-# Environment
-# ============================================================
-
-MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT")
-MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY")
-MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY")
-
-BUCKET = "shopflow"
-
 
 # ============================================================
 # Batch utilities
@@ -41,7 +28,7 @@ def batch_id_to_timestamp(batch_id: str) -> datetime:
     return datetime.strptime(
         batch_id,
         "%Y%m%dT%H%M%SZ",
-    ).replace(tzinfo=timezone.utc)
+    ).replace(tzinfo=UTC)
 
 
 # ============================================================
@@ -112,27 +99,3 @@ def add_hash_key(
     )
 
 
-# ============================================================
-# Validation utilities
-# ============================================================
-
-def validate_unique_key(
-    df: DataFrame,
-    key_columns: list[str],
-) -> None:
-    """
-    Validate that the specified columns form a unique key.
-    """
-
-    duplicate_count = (
-        df.groupBy(*key_columns)
-        .count()
-        .filter(col("count") > 1)
-        .count()
-    )
-
-    if duplicate_count > 0:
-        raise ValueError(
-            f"Duplicate key values found for: "
-            f"{key_columns}"
-        )

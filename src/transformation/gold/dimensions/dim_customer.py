@@ -5,7 +5,6 @@ from pyspark.sql.functions import col, lit
 
 from transformation.common.database import get_latest_successful_batch_id
 from transformation.common.spark import create_spark_session
-
 from transformation.gold.common import (
     add_hash_key,
     batch_id_to_timestamp,
