@@ -1,0 +1,93 @@
+services:
+  postgres:
+    image: postgres:18.6
+    container_name: shopflow-postgres
+    restart: unless-stopped
+
+    environment: 
+      POSTGRES_DB: shopflow_metadata
+      POSTGRES_USER: shopflow
+      POSTGRES_PASSWORD: shopflow_dev_password
+
+    ports:
+      - "5433:5432"
+    
+    volumes: 
+      - postgres_data:/var/lib/postgresql/
+      - ./infrastructure/postgres/init:/docker-entrypoint-initdb.d:ro
+    
+    healthcheck: 
+      test: ["CMD-SHELL", "pg_isready -U shopflow -d shopflow_metadata"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: shopflow-minio
+    restart: unless-stopped
+
+    environment:
+      MINIO_ROOT_USER: shopflow_admin
+      MINIO_ROOT_PASSWORD: shopflow_minio_dev_password
+
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
+    volumes:
+      - minio_data:/data
+    
+    command: server /data --console-address ":9001"
+
+  spark:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: shopflow-spark
+    working_dir: /app
+    mem_limit: 4g
+    cpus: 3
+    environment:
+      MINIO_ENDPOINT: http://shopflow-minio:9000
+      MINIO_ACCESS_KEY: shopflow_admin
+      MINIO_SECRET_KEY: shopflow_minio_dev_password
+
+      PG_HOST: shopflow-postgres
+      PG_PORT: "5432"
+      PG_DB: shopflow_metadata
+      PG_USER: shopflow
+      PG_PASSWORD: shopflow_dev_password
+
+      BUCKET: shopflow
+
+      CH_HOST: shopflow-clickhouse
+      CH_PORT: "8123"
+      CH_DATABASE: shopflow
+      CH_USER: shopflow
+      CH_PASSWORD: shopflow_dev_password
+    volumes:
+      - ./data/olist:/app/data/olist:ro
+    networks:
+      - default
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    container_name: shopflow-clickhouse
+    environment:
+      CLICKHOUSE_DB: shopflow
+      CLICKHOUSE_USER: shopflow
+      CLICKHOUSE_PASSWORD: shopflow_dev_password
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    ports:
+      - "8123:8123"
+      - "9002:9000"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    networks:
+      - default
+    
+volumes:
+  postgres_data:
+  minio_data:
+  clickhouse_data:
